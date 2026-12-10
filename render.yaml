@@ -1,0 +1,17 @@
+# Render Blueprint: Dashboard -> New -> Blueprint -> pick this repo.
+services:
+  - type: web
+    name: camradar
+    runtime: docker
+    dockerContext: ./server
+    dockerfilePath: ./server/Dockerfile
+    plan: starter            # a persistent disk needs a paid instance
+    healthCheckPath: /healthz
+    autoDeploy: true         # redeploys on every push to main
+    envVars:
+      - key: CAMRADAR_ADMIN_TOKEN
+        sync: false          # Render asks you for this when you create it
+    disk:
+      name: camradar-data
+      mountPath: /data
+      sizeGB: 1

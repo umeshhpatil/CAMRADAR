@@ -75,7 +75,25 @@ for everything else.
 
 ## 1. Run the server (cloud)
 
-With Docker:
+### Option A: Render (recommended, a few clicks)
+
+The repo includes a `render.yaml` Blueprint.
+
+1. Sign up at https://render.com with your GitHub account.
+2. Click **New → Blueprint**, pick this repository, and click **Apply**.
+3. When it asks for `CAMRADAR_ADMIN_TOKEN`, paste a long random password. One way
+   to make one: `openssl rand -hex 24`. Keep it somewhere safe; it's your
+   dashboard login.
+4. Wait for the first deploy, then open the `https://camradar-xxxx.onrender.com`
+   URL Render shows.
+
+It uses a paid instance, because only paid instances get a persistent disk (scan
+history lives in `/data`). Every push to `main` redeploys automatically.
+
+### Option B: any Docker host
+
+Railway, Fly.io, a VPS, or your own machine. The image listens on `$PORT`
+(default 8000) and keeps its database in `/data`; mount a volume there.
 
 ```bash
 cd server
@@ -94,8 +112,9 @@ CAMRADAR_ADMIN_TOKEN='choose-a-long-random-password' \
   uvicorn camradar_server.app:_app_from_env --factory --host 0.0.0.0 --port 8000
 ```
 
-Put it behind HTTPS before exposing it to the internet (Caddy, nginx, or a host
-such as Fly.io, Render or Railway that terminates TLS for you).
+On your own VPS, put it behind HTTPS before exposing it to the internet (Caddy or
+nginx). Render, Railway and Fly.io provide HTTPS for you. After 10 wrong admin
+tokens from one IP, sign-in is blocked for that IP for 10 minutes.
 
 | Variable | Meaning |
 |---|---|

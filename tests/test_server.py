@@ -43,6 +43,14 @@ def test_auth_required(client):
                        headers={"Authorization": "Bearer wrong"}).status_code == 401
 
 
+def test_admin_guessing_is_rate_limited(client):
+    bad = {"Authorization": "Bearer guess"}
+    codes = [client.get("/api/overview", headers=bad).status_code for _ in range(11)]
+    assert codes[:10] == [401] * 10 and codes[10] == 429
+    # even the right token is refused from that IP until the window passes
+    assert client.get("/api/overview", headers=ADMIN).status_code == 429
+
+
 def test_dashboard_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "camradar" in r.text

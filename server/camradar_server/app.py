@@ -21,7 +21,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -102,9 +102,19 @@ def create_app(db_path: str | None = None, admin_token: str | None = None,
     app = FastAPI(title="camradar")
     app.state.db = db
 
-    def require_admin(authorization: str | None = Header(None)) -> None:
-        if not hmac.compare_digest(_bearer(authorization), admin_token):
+    # Slow down password guessing: 10 wrong admin tokens per IP per 10 minutes.
+    failures: dict[str, list[float]] = {}
+
+    def require_admin(request: Request, authorization: str | None = Header(None)) -> None:
+        ip = request.client.host if request.client else "?"
+        now = time.time()
+        recent = [t for t in failures.get(ip, []) if now - t < 600]
+        if len(recent) >= 10:
+            raise HTTPException(429, "too many failed sign-ins; try again in 10 minutes")
+        if not hmac.compare_digest(_bearer(authorization).encode(), admin_token.encode()):
+            failures[ip] = recent + [now]
             raise HTTPException(401, "bad admin token")
+        failures.pop(ip, None)
 
     def require_agent(authorization: str | None = Header(None)):
         row = db.one("SELECT * FROM agents WHERE token_hash = ?", (_hash(_bearer(authorization)),))

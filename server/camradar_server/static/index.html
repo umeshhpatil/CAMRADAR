@@ -86,7 +86,7 @@ function ago(ts) {
 async function login() {
   token = $("#tok").value.trim();
   try { await api("/api/overview"); localStorage.setItem("camradar_token", token); show(); }
-  catch (e) { $("#loginErr").textContent = "That token was not accepted."; }
+  catch (e) { $("#loginErr").textContent = e.message === "unauthorized" ? "That token was not accepted." : e.message; }
 }
 function logout() { localStorage.removeItem("camradar_token"); token = null; show(); }
 
