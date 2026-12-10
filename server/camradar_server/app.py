@@ -3,6 +3,7 @@ queues block/unblock commands for agents.
 
 Environment:
   CAMRADAR_ADMIN_TOKEN   required; the dashboard password
+  DATABASE_URL           optional Postgres URL (e.g. Neon); used instead of SQLite
   CAMRADAR_DB            SQLite path (default camradar.db)
   CAMRADAR_ALERT_WEBHOOK optional URL; receives a POST when a new camera appears
                          (body has both "text" and "content", so Slack- and
@@ -98,7 +99,16 @@ def create_app(db_path: str | None = None, admin_token: str | None = None,
     if not admin_token:
         raise RuntimeError("set CAMRADAR_ADMIN_TOKEN")
     alert_webhook = alert_webhook if alert_webhook is not None else os.environ.get("CAMRADAR_ALERT_WEBHOOK")
-    db = Database(db_path or os.environ.get("CAMRADAR_DB", "camradar.db"))
+    db = Database(db_path or os.environ.get("DATABASE_URL")
+                  or os.environ.get("CAMRADAR_DB", "camradar.db"))
+
+    # Agents check in every ~20 s. Keep what those check-ins need in memory so
+    # they don't touch the database: a serverless Postgres (Neon free plan) can
+    # then suspend between scans and stay within its free compute hours.
+    agent_cache: dict[str, dict] = {}   # token hash -> agent row
+    last_seen: dict[int, float] = {}    # agent id -> time of last check-in
+    has_pending: set[int] = {r["agent_id"] for r in db.query(
+        "SELECT DISTINCT agent_id FROM commands WHERE status = 'pending'")}
     app = FastAPI(title="camradar")
     app.state.db = db
 
@@ -117,10 +127,14 @@ def create_app(db_path: str | None = None, admin_token: str | None = None,
         failures.pop(ip, None)
 
     def require_agent(authorization: str | None = Header(None)):
-        row = db.one("SELECT * FROM agents WHERE token_hash = ?", (_hash(_bearer(authorization)),))
-        if not row:
-            raise HTTPException(401, "unknown agent token")
-        db.execute("UPDATE agents SET last_seen = ? WHERE id = ?", (time.time(), row["id"]))
+        h = _hash(_bearer(authorization))
+        row = agent_cache.get(h)
+        if row is None:
+            found = db.one("SELECT id, name FROM agents WHERE token_hash = ?", (h,))
+            if not found:
+                raise HTTPException(401, "unknown agent token")
+            row = agent_cache[h] = dict(found)
+        last_seen[row["id"]] = time.time()
         return row
 
     def send_alert(agent_name: str, cams: list[Device]) -> None:
@@ -159,6 +173,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None,
 
     @app.delete("/api/agents/{agent_id}", dependencies=[Depends(require_admin)])
     def delete_agent(agent_id: int):
+        for h, a in list(agent_cache.items()):
+            if a["id"] == agent_id:
+                del agent_cache[h]
+        last_seen.pop(agent_id, None)
+        has_pending.discard(agent_id)
         for table in ("commands", "devices", "scans"):
             db.execute(f"DELETE FROM {table} WHERE agent_id = ?", (agent_id,))
         db.execute("DELETE FROM agents WHERE id = ?", (agent_id,))
@@ -183,7 +202,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None,
             commands = [dict(c) for c in db.query(
                 "SELECT * FROM commands WHERE agent_id = ? ORDER BY id DESC LIMIT 10", (a["id"],))]
             out.append({
-                "id": a["id"], "name": a["name"], "last_seen": a["last_seen"],
+                "id": a["id"], "name": a["name"],
+                "last_seen": max(a["last_seen"] or 0, last_seen.get(a["id"], 0)) or None,
                 "latest_scan": dict(scan) if scan else None,
                 "devices": devices, "commands": commands,
             })
@@ -204,6 +224,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None,
         now = time.time()
         cid = db.execute("INSERT INTO commands (agent_id, action, mac, status, created_at, updated_at) "
                          "VALUES (?, ?, ?, 'pending', ?, ?)", (agent_id, action, mac, now, now))
+        has_pending.add(agent_id)
         return {"command_id": cid, "status": "pending"}
 
     @app.post("/api/agents/{agent_id}/devices/{mac}/block", dependencies=[Depends(require_admin)])
@@ -225,6 +246,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None,
     @app.post("/api/agent/scans")
     def report(body: ScanReport, agent=Depends(require_agent)):
         now = time.time()
+        db.execute("UPDATE agents SET last_seen = ? WHERE id = ?", (now, agent["id"]))
         s = body.summary
         scan_id = db.execute(
             "INSERT INTO scans (agent_id, ts, subnet, devices_found, suspected_cameras, high, medium, low, "
@@ -259,6 +281,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None,
 
     @app.get("/api/agent/commands")
     def pending_commands(agent=Depends(require_agent)):
+        if agent["id"] not in has_pending:
+            return []
+        has_pending.discard(agent["id"])
         rows = db.query("SELECT id, action, mac FROM commands WHERE agent_id = ? AND status = 'pending' "
                         "ORDER BY id", (agent["id"],))
         for r in rows:

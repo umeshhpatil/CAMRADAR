@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 
@@ -23,9 +24,28 @@ SCAN = {
 }
 
 
+PG_URL = os.environ.get("CAMRADAR_TEST_PG_URL")  # e.g. postgresql://postgres:pw@localhost/camradar
+
+
+def _reset_pg():
+    import psycopg
+    with psycopg.connect(PG_URL, autocommit=True) as c:
+        c.execute("DROP TABLE IF EXISTS commands, devices, scans, agents CASCADE")
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def db_target(request, tmp_path):
+    if request.param == "sqlite":
+        return str(tmp_path / "t.db")
+    if not PG_URL:
+        pytest.skip("set CAMRADAR_TEST_PG_URL to also test Postgres")
+    _reset_pg()
+    return PG_URL
+
+
 @pytest.fixture
-def client(tmp_path):
-    app = create_app(str(tmp_path / "t.db"), "admin-secret", alert_webhook="")
+def client(db_target):
+    app = create_app(db_target, "admin-secret", alert_webhook="")
     return TestClient(app)
 
 
@@ -107,6 +127,46 @@ def test_model_and_role_reach_dashboard(client):
     nvr = next(d for d in ov["devices"] if d["model"])
     assert nvr["device_type"] == "recorder" and nvr["channels"] == 8
     assert any(d["role"] == "this computer" for d in ov["devices"])
+
+
+def test_agent_checkins_do_not_touch_database(client):
+    """Idle polling must not wake the database (keeps Neon's free tier happy)."""
+    aid, agent = make_agent(client)
+    client.post("/api/agent/scans", json=SCAN, headers=agent)
+    db = client.app.state.db
+    calls = []
+    real_run = db._run
+    db._run = lambda *a, **k: calls.append(a[0]) or real_run(*a, **k)
+    for _ in range(5):
+        assert client.get("/api/agent/commands", headers=agent).json() == []
+    assert calls == []
+    # a queued command is still delivered
+    client.post(f"/api/agents/{aid}/devices/44:19:B6:00:00:01/block", headers=ADMIN)
+    assert len(client.get("/api/agent/commands", headers=agent).json()) == 1
+    db._run = real_run
+
+
+def test_pending_commands_survive_restart(db_target):
+    c1 = TestClient(create_app(db_target, "admin-secret", alert_webhook=""))
+    aid, agent = make_agent(c1)
+    c1.post("/api/agent/scans", json=SCAN, headers=agent)
+    c1.post(f"/api/agents/{aid}/devices/44:19:B6:00:00:01/block", headers=ADMIN)
+    c2 = TestClient(create_app(db_target, "admin-secret", alert_webhook=""))  # server restarted
+    assert len(c2.get("/api/agent/commands", headers=agent).json()) == 1
+    ov = c2.get("/api/overview", headers=ADMIN).json()[0]
+    assert ov["latest_scan"]["suspected_cameras"] == 2
+
+
+@pytest.mark.skipif(not PG_URL, reason="set CAMRADAR_TEST_PG_URL")
+def test_reconnects_after_postgres_drops_connection():
+    import psycopg
+    from camradar_server.db import Database
+    _reset_pg()
+    db = Database(PG_URL)
+    with psycopg.connect(PG_URL, autocommit=True) as c:  # what Neon does on suspend
+        c.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                  "WHERE datname = current_database() AND pid <> pg_backend_pid()")
+    assert db.query("SELECT count(*) AS n FROM agents")[0]["n"] == 0
 
 
 def test_agent_cannot_ack_other_agents_command(client):

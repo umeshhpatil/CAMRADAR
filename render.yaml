@@ -1,17 +1,26 @@
-# Render Blueprint: Dashboard -> New -> Blueprint -> pick this repo.
+# Render Blueprint (free): Dashboard -> New -> Blueprint -> pick this repo.
+#
+# Free web services have no persistent disk, so data lives in a free Postgres
+# database from Neon (https://neon.com). Paste its connection string as
+# DATABASE_URL when Render asks.
+#
+# Prefer a paid instance with a disk instead? Change plan to "starter", delete
+# the DATABASE_URL entry, and add:
+#     disk:
+#       name: camradar-data
+#       mountPath: /data
+#       sizeGB: 1
 services:
   - type: web
     name: camradar
     runtime: docker
     dockerContext: ./server
     dockerfilePath: ./server/Dockerfile
-    plan: starter            # a persistent disk needs a paid instance
+    plan: free
     healthCheckPath: /healthz
     autoDeploy: true         # redeploys on every push to main
     envVars:
       - key: CAMRADAR_ADMIN_TOKEN
-        sync: false          # Render asks you for this when you create it
-    disk:
-      name: camradar-data
-      mountPath: /data
-      sizeGB: 1
+        sync: false          # Render asks you for this
+      - key: DATABASE_URL
+        sync: false          # Render asks you for this: your Neon connection string

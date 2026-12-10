@@ -75,20 +75,32 @@ for everything else.
 
 ## 1. Run the server (cloud)
 
-### Option A: Render (recommended, a few clicks)
+### Option A: Render + Neon (free)
 
-The repo includes a `render.yaml` Blueprint.
+Render's free web services wipe their disk on every restart, so the data goes in
+a free Postgres database from Neon instead.
 
-1. Sign up at https://render.com with your GitHub account.
-2. Click **New → Blueprint**, pick this repository, and click **Apply**.
-3. When it asks for `CAMRADAR_ADMIN_TOKEN`, paste a long random password. One way
-   to make one: `openssl rand -hex 24`. Keep it somewhere safe; it's your
-   dashboard login.
-4. Wait for the first deploy, then open the `https://camradar-xxxx.onrender.com`
-   URL Render shows.
+1. **Database:** sign up at https://neon.com (free, no card), create a project,
+   and copy its **connection string** (`postgresql://...neon.tech/neondb?sslmode=require`).
+2. **Password:** make a dashboard password, e.g. `openssl rand -hex 24`.
+3. **Server:** sign up at https://render.com with GitHub, click
+   **New → Blueprint**, pick this repository, and click **Apply**. Paste the
+   password as `CAMRADAR_ADMIN_TOKEN` and the Neon string as `DATABASE_URL`.
+4. Open the `https://camradar-xxxx.onrender.com` URL once the deploy finishes.
 
-It uses a paid instance, because only paid instances get a persistent disk (scan
-history lives in `/data`). Every push to `main` redeploys automatically.
+How it stays inside the free limits:
+- Render free services sleep after 15 minutes without traffic. The agent checks
+  in every 20 seconds, which keeps the dashboard awake. That uses about 744 of
+  the 750 free instance hours a month, so don't run a second free Render service
+  in the same workspace. If the service does sleep, the agent's next check-in
+  wakes it in about a minute.
+- Agent check-ins are answered from memory. The database is only used for scans
+  (every 15 minutes) and while you have the dashboard open, so Neon can
+  suspend in between and stay within its free compute hours. Keep `--interval`
+  at 15 or more.
+
+To use a paid Render instance with a disk instead, see the comment at the top of
+`render.yaml`.
 
 ### Option B: any Docker host
 
@@ -119,6 +131,7 @@ tokens from one IP, sign-in is blocked for that IP for 10 minutes.
 | Variable | Meaning |
 |---|---|
 | `CAMRADAR_ADMIN_TOKEN` | **Required.** Dashboard password. |
+| `DATABASE_URL` | Optional Postgres connection string (Neon, Supabase, any Postgres). Used instead of SQLite. |
 | `CAMRADAR_DB` | SQLite file path (default `camradar.db`, `/data/camradar.db` in Docker). |
 | `CAMRADAR_ALERT_WEBHOOK` | Optional. URL that gets a POST when a new camera appears. Works with Slack and Discord incoming webhooks. |
 
@@ -172,6 +185,13 @@ features.
 ```bash
 pip install -r server/requirements.txt httpx pytest
 python3 -m pytest
+```
+
+To also run the server tests against Postgres:
+
+```bash
+docker run -d --name pg -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=camradar -p 5432:5432 postgres:16-alpine
+CAMRADAR_TEST_PG_URL=postgresql://postgres:pw@localhost:5432/camradar python3 -m pytest
 ```
 
 The tests cover the scoring, blocker input validation, the server API (auth,
