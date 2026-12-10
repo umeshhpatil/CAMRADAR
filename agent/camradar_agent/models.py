@@ -32,7 +32,9 @@ class ModelInfo:
     model: str | None
     firmware: str | None = None
     device_type: str = "unknown"   # camera / recorder / doorbell / unknown
-    channels: int | None = None    # recorders only, from the model number or SADP
+    channels: int | None = None    # recorders: camera inputs, from the model number
+    analog_inputs: int | None = None   # recorders: coax camera inputs (SADP)
+    ip_capacity: int | None = None     # recorders: max IP cameras it can take (SADP)
 
 
 def classify_model(model: str | None) -> tuple[str, int | None]:
@@ -78,17 +80,30 @@ def parse_sadp_reply(data: bytes) -> ModelInfo | None:
     if mac:
         mac = mac.upper().replace("-", ":")
     dtype, channels = classify_model(model)
-    # Some recorders report their channel counts directly.
-    digital = _text(root, "DigitalChannelNum")
-    analog = _text(root, "AnalogChannelNum")
-    reported = sum(int(x) for x in (digital, analog) if x and x.isdigit())
-    if reported:
-        channels = reported
-        if dtype == "unknown":
-            dtype = "recorder"
-    return ModelInfo(ip=ip, mac=mac, model=model,
-                     firmware=_text(root, "SoftwareVersion"),
-                     device_type=dtype, channels=channels if dtype == "recorder" else None)
+    # Recorders also report analog inputs and IP-camera capacity. These are
+    # what the recorder CAN take, not how many cameras are plugged in.
+    def num(tag: str) -> int | None:
+        v = _text(root, tag)
+        return int(v) if v and v.isdigit() else None
+    analog, digital = num("AnalogChannelNum"), num("DigitalChannelNum")
+    if (analog or digital) and dtype == "unknown":
+        dtype = "recorder"
+    if dtype != "recorder":
+        return ModelInfo(ip=ip, mac=mac, model=model, firmware=_text(root, "SoftwareVersion"),
+                         device_type=dtype)
+    if channels is None:  # model number didn't say; fall back to what it reports
+        channels = analog or digital or None
+    return ModelInfo(ip=ip, mac=mac, model=model, firmware=_text(root, "SoftwareVersion"),
+                     device_type=dtype, channels=channels,
+                     analog_inputs=analog or None, ip_capacity=digital or None)
+
+
+def recorder_kind(model: str | None, analog_inputs: int | None) -> str:
+    """'DVR' (analog/coax cameras) or 'NVR' (IP cameras)."""
+    m = (model or "").upper()
+    if analog_inputs or re.search(r"-?\d{3,4}(HQHI|HUHI|HGHI|HTHI|HQ|HU|HG)", m) or m.startswith("DVR"):
+        return "DVR"
+    return "NVR"
 
 
 def sadp_probe_packet() -> bytes:

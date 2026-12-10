@@ -49,6 +49,8 @@ class Host:
     firmware: str | None = None
     device_type: str = "unknown"
     channels: int | None = None
+    analog_inputs: int | None = None
+    ip_capacity: int | None = None
     role: str | None = None  # "router" / "this computer"
 
 
@@ -288,6 +290,7 @@ def scan_network(subnet: ipaddress.IPv4Network | None = None, workers: int = 32)
         if info:
             h.model, h.firmware = info.model, info.firmware
             h.device_type, h.channels = info.device_type, info.channels
+            h.analog_inputs, h.ip_capacity = info.analog_inputs, info.ip_capacity
             h.mac = h.mac or info.mac
         if h.ip == me:
             h.role = "this computer"

@@ -40,13 +40,15 @@ def do_scan(subnet: str | None) -> dict:
 def print_report(result: dict, show_all: bool = False) -> None:
     s = result["summary"]
     print(f"\nScan of {result['subnet']}: {s['devices_found']} devices found")
-    print(f"Suspected cameras: {s['suspected_cameras']}  "
+    rec = s.get("recorders", 0)
+    direct = s["suspected_cameras"] - rec
+    print(f"Camera devices on the network: {s['suspected_cameras']}  "
           f"(high {s['high']}, medium {s['medium']}, low {s['low']})")
-    if s.get("recorders"):
-        ch = s.get("recorder_channels")
-        print(f"Includes {s['recorders']} NVR/DVR recorder(s)"
-              + (f" with up to {ch} camera channels behind them" if ch else "")
-              + " (cameras wired to a recorder are not visible on the network)")
+    if rec:
+        print(f"  - {direct} camera(s) connected directly to the network")
+        print(f"  - {rec} recorder(s) (NVR/DVR) with {s.get('recorder_channels') or '?'} camera inputs in total")
+        print("    Cameras plugged into a recorder don't appear on the network. Up to that many")
+        print("    more cameras may be connected; the recorder's own screen shows which are in use.")
     print()
     rows = sorted(result["devices"], key=lambda d: -d["score"])
     for d in rows:

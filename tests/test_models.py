@@ -52,6 +52,32 @@ def test_parse_nvr_reply_uses_reported_channels():
     assert info.device_type == "recorder" and info.channels == 8
 
 
+# Real-world case: hybrid Turbo HD DVR reporting 8 analog inputs + 12 IP capacity.
+# The camera inputs are 8 (from the model), not 20.
+DVR_REPLY = b"""<ProbeMatch><Uuid>Y</Uuid><Types>inquiry</Types>
+<DeviceDescription>iDS-7208HUHI-M1/FA</DeviceDescription><MAC>24-b1-05-0e-32-47</MAC>
+<IPv4Address>192.168.1.51</IPv4Address><AnalogChannelNum>8</AnalogChannelNum>
+<DigitalChannelNum>12</DigitalChannelNum></ProbeMatch>"""
+
+
+def test_hybrid_dvr_is_not_counted_as_20_channels():
+    info = parse_sadp_reply(DVR_REPLY)
+    assert (info.device_type, info.channels, info.analog_inputs, info.ip_capacity) == ("recorder", 8, 8, 12)
+    h = Host(ip=info.ip, mac=info.mac, model=info.model, device_type=info.device_type,
+             channels=info.channels, analog_inputs=info.analog_inputs, ip_capacity=info.ip_capacity)
+    a = assess(h)
+    reason = next(r for r in a.reasons if r.startswith("model"))
+    assert "DVR recorder: 8 coax camera inputs, room for up to 12 IP cameras" in reason
+    assert "capacity, not cameras connected" in reason
+    assert summarize([a])["recorder_channels"] == 8
+
+
+def test_recorder_without_model_digits_falls_back_to_reported():
+    info = parse_sadp_reply(b"""<ProbeMatch><DeviceDescription>DS-NVR-PRO</DeviceDescription>
+      <IPv4Address>10.0.0.5</IPv4Address><DigitalChannelNum>16</DigitalChannelNum></ProbeMatch>""")
+    assert info.device_type == "recorder" and info.channels == 16 and info.ip_capacity == 16
+
+
 @pytest.mark.parametrize("junk", [b"", b"not xml", b"<Probe><Uuid>x</Uuid></Probe>",
                                   b"<ProbeMatch><Uuid>x</Uuid></ProbeMatch>"])
 def test_parse_ignores_junk(junk):
@@ -69,7 +95,7 @@ def test_recorder_counts_in_summary():
                device_type="camera", rtsp=True)
     a = [assess(nvr), assess(cam)]
     assert all(x.level == "HIGH" for x in a)
-    assert any("~8 channels" in r for r in a[0].reasons)
+    assert any("NVR recorder: 8 camera inputs" in r for r in a[0].reasons)
     s = summarize(a)
     assert s["recorders"] == 1 and s["recorder_channels"] == 8
 

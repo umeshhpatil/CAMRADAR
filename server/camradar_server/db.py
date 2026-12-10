@@ -57,7 +57,8 @@ CREATE INDEX IF NOT EXISTS scans_agent_ts ON scans(agent_id, ts);
 MIGRATIONS = {
     "scans": {"recorders": "INTEGER DEFAULT 0", "recorder_channels": "INTEGER DEFAULT 0"},
     "devices": {"model": "TEXT", "firmware": "TEXT", "device_type": "TEXT",
-                "channels": "INTEGER", "role": "TEXT"},
+                "channels": "INTEGER", "role": "TEXT",
+                "analog_inputs": "INTEGER", "ip_capacity": "INTEGER"},
 }
 
 

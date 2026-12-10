@@ -46,6 +46,8 @@ class Device(BaseModel):
     firmware: str | None = None
     device_type: str | None = None
     channels: int | None = None
+    analog_inputs: int | None = None
+    ip_capacity: int | None = None
     role: str | None = None
 
 
@@ -226,21 +228,22 @@ def create_app(db_path: str | None = None, admin_token: str | None = None,
             if existing is None:
                 db.execute(
                     "INSERT INTO devices (agent_id, key, mac, ip, vendor, hostname, score, level, reasons, "
-                    "open_ports, first_seen, last_seen, last_scan_id, model, firmware, device_type, channels, role) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "open_ports, first_seen, last_seen, last_scan_id, model, firmware, device_type, channels, role, "
+                    "analog_inputs, ip_capacity) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (agent["id"], key, d.mac.upper() if d.mac else None, d.ip, d.vendor, d.hostname,
                      d.score, d.level, json.dumps(d.reasons), json.dumps(d.open_ports), now, now, scan_id,
-                     d.model, d.firmware, d.device_type, d.channels, d.role))
+                     d.model, d.firmware, d.device_type, d.channels, d.role, d.analog_inputs, d.ip_capacity))
                 if d.level:
                     new_cams.append(d)
             else:
                 db.execute(
                     "UPDATE devices SET ip=?, vendor=?, hostname=?, score=?, level=?, reasons=?, open_ports=?, "
-                    "last_seen=?, last_scan_id=?, model=?, firmware=?, device_type=?, channels=?, role=? "
+                    "last_seen=?, last_scan_id=?, model=?, firmware=?, device_type=?, channels=?, role=?, "
+                    "analog_inputs=?, ip_capacity=? "
                     "WHERE agent_id=? AND key=?",
                     (d.ip, d.vendor, d.hostname, d.score, d.level, json.dumps(d.reasons),
                      json.dumps(d.open_ports), now, scan_id, d.model, d.firmware, d.device_type,
-                     d.channels, d.role, agent["id"], key))
+                     d.channels, d.role, d.analog_inputs, d.ip_capacity, agent["id"], key))
         send_alert(agent["name"], new_cams)
         return {"scan_id": scan_id, "new_cameras": len(new_cams)}
 

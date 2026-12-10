@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 
 from .discovery import CAMERA_PORTS, Host
+from .models import recorder_kind
 from .vendors import classify_vendor, lookup_vendor
 
 HIGH, MEDIUM, LOW = "HIGH", "MEDIUM", "LOW"
@@ -24,10 +25,27 @@ class Assessment:
     firmware: str | None = None
     device_type: str = "unknown"
     channels: int | None = None
+    analog_inputs: int | None = None
+    ip_capacity: int | None = None
     role: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+def recorder_description(host) -> str:
+    kind = recorder_kind(host.model, host.analog_inputs)
+    parts = []
+    if host.analog_inputs:
+        parts.append(f"{host.analog_inputs} coax camera inputs")
+    elif host.channels:
+        parts.append(f"{host.channels} camera inputs")
+    if host.ip_capacity:
+        parts.append(f"room for up to {host.ip_capacity} IP cameras")
+    text = f"{kind} recorder"
+    if parts:
+        text += ": " + ", ".join(parts)
+    return text + "; capacity, not cameras connected"
 
 
 def assess(host: Host) -> Assessment:
@@ -44,12 +62,13 @@ def assess(host: Host) -> Assessment:
         reasons.append(f"IoT vendor: {vendor}")
 
     if host.model:
-        if host.device_type in ("camera", "recorder", "doorbell"):
+        if host.device_type == "recorder":
             score += 50
-            what = {"camera": "camera", "recorder": "NVR/DVR recorder",
-                    "doorbell": "video doorbell/intercom"}[host.device_type]
-            extra = f", ~{host.channels} channels" if host.channels else ""
-            reasons.append(f"model {host.model} ({what}{extra})")
+            reasons.append(f"model {host.model} ({recorder_description(host)})")
+        elif host.device_type in ("camera", "doorbell"):
+            score += 50
+            what = "camera" if host.device_type == "camera" else "video doorbell/intercom"
+            reasons.append(f"model {host.model} ({what})")
         else:
             score += 25
             reasons.append(f"Hikvision-family device, model {host.model}")
@@ -79,7 +98,8 @@ def assess(host: Host) -> Assessment:
     level = HIGH if score >= 70 else MEDIUM if score >= 40 else LOW if score >= 20 else None
     return Assessment(host.ip, host.mac, vendor, host.hostname, score, level,
                       reasons, sorted(host.open_ports), host.model, host.firmware,
-                      host.device_type, host.channels, host.role)
+                      host.device_type, host.channels, host.analog_inputs,
+                      host.ip_capacity, host.role)
 
 
 def summarize(assessments: list[Assessment]) -> dict:
