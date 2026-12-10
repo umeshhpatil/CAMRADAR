@@ -155,7 +155,29 @@ Report to the dashboard every 15 minutes:
 python3 -m camradar_agent run --server https://your-server --token AGENT_TOKEN
 ```
 
-To keep it running on a Raspberry Pi, see `deploy/camradar-agent.service`.
+### Keep it running in the background (laptop, desktop or Raspberry Pi)
+
+Install it as a service that starts on boot and restarts if it crashes:
+
+```bash
+sudo ./deploy/install-agent.sh --server https://your-server --token AGENT_TOKEN
+```
+
+Run this from the repository folder. Then:
+
+| | |
+|---|---|
+| Watch the log | `journalctl -u camradar-agent -f` |
+| Stop / start | `sudo systemctl stop camradar-agent` / `start` |
+| Remove | `sudo ./deploy/install-agent.sh --uninstall` |
+
+The token is stored in `/etc/camradar-agent.env`, readable only by root. After
+`git pull`, run `sudo systemctl restart camradar-agent` to use the new code.
+
+On a laptop, the agent only scans while the laptop is awake. To keep scanning
+with the lid closed, set `HandleLidSwitch=ignore` in `/etc/systemd/logind.conf`
+and reboot. A Raspberry Pi (a Pi Zero 2 W is enough) or any old PC left on is
+the better long-term home.
 
 Options: `--subnet 192.168.0.0/24`, `--interval 15` (minutes), `--all` (on
 `scan`: list every device), `--json`.
