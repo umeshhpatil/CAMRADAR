@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CAMRADAR</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --line:#2a2f3a; --text:#e6e8ec; --muted:#8b93a3;
+          --high:#e5484d; --med:#f5a524; --low:#3e9bff; --ok:#30a46c; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; justify-content:space-between; padding:14px 24px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; letter-spacing:.3px; }
+  main { max-width:1100px; margin:0 auto; padding:24px; }
+  button { background:#262b36; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; }
+  button:hover { border-color:#4a5161; }
+  button.danger { border-color:#5a2a2c; color:#ff9a9d; }
+  input { background:#0b0d11; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 10px; font:inherit; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:20px; }
+  .agent-head { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; }
+  .agent-head h2 { margin:0; font-size:16px; }
+  .muted { color:var(--muted); }
+  .stats { display:flex; gap:12px; margin:16px 0; flex-wrap:wrap; }
+  .stat { flex:1; min-width:120px; background:#11141a; border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .stat .n { font-size:28px; font-weight:600; }
+  .stat .l { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.5px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 6px; border-top:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; text-transform:uppercase; letter-spacing:.5px; border-top:none; }
+  .lvl { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600; }
+  .HIGH { background:rgba(229,72,77,.15); color:var(--high); }
+  .MEDIUM { background:rgba(245,165,36,.15); color:var(--med); }
+  .LOW { background:rgba(62,155,255,.15); color:var(--low); }
+  .tag { font-size:11px; padding:1px 6px; border-radius:4px; margin-left:6px; }
+  .new { background:var(--high); color:white; }
+  .blocked { background:#3a1f21; color:#ff9a9d; }
+  .reasons { color:var(--muted); font-size:12px; margin:2px 0 0; padding-left:16px; }
+  .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; }
+  svg.spark { width:100%; height:60px; }
+  #login { max-width:380px; margin:80px auto; }
+  #login input { width:100%; margin:10px 0; }
+  .hidden { display:none; }
+  .toolbar { display:flex; gap:8px; align-items:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📡 CAMRADAR</h1>
+  <div class="toolbar hidden" id="toolbar">
+    <span class="muted" id="updated"></span>
+    <button onclick="newAgent()">+ Add agent</button>
+    <button onclick="logout()">Log out</button>
+  </div>
+</header>
+
+<div id="login" class="card hidden">
+  <h2 style="margin-top:0">Sign in</h2>
+  <p class="muted">Enter the admin token you set as <span class="mono">CAMRADAR_ADMIN_TOKEN</span> on the server.</p>
+  <input id="tok" type="password" placeholder="admin token" onkeydown="if(event.key==='Enter')login()">
+  <button onclick="login()">Sign in</button>
+  <p id="loginErr" style="color:var(--high)"></p>
+</div>
+
+<main id="app" class="hidden"></main>
+
+<script>
+const $ = s => document.querySelector(s);
+let token = localStorage.getItem("camradar_token");
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { "Authorization": "Bearer " + token,
+                                                    "Content-Type": "application/json", ...(opts.headers||{}) } });
+  if (r.status === 401) { logout(); throw new Error("unauthorized"); }
+  if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+  return r.json();
+}
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function ago(ts) {
+  if (!ts) return "never";
+  const s = Math.round(Date.now()/1000 - ts);
+  if (s < 60) return s + "s ago"; if (s < 3600) return Math.round(s/60) + "m ago";
+  if (s < 86400) return Math.round(s/3600) + "h ago"; return Math.round(s/86400) + "d ago";
+}
+
+async function login() {
+  token = $("#tok").value.trim();
+  try { await api("/api/overview"); localStorage.setItem("camradar_token", token); show(); }
+  catch (e) { $("#loginErr").textContent = "That token was not accepted."; }
+}
+function logout() { localStorage.removeItem("camradar_token"); token = null; show(); }
+
+function show() {
+  const authed = !!token;
+  $("#login").classList.toggle("hidden", authed);
+  $("#app").classList.toggle("hidden", !authed);
+  $("#toolbar").classList.toggle("hidden", !authed);
+  if (authed) refresh();
+}
+
+function spark(points) {
+  if (points.length < 2) return '<p class="muted" style="font-size:12px">Camera count history appears after a few scans.</p>';
+  const max = Math.max(1, ...points.map(p => p.suspected_cameras));
+  const w = 1000, h = 60;
+  const xy = points.map((p, i) => [i * w / (points.length - 1), h - 4 - (p.suspected_cameras / max) * (h - 12)]);
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+    <polyline fill="none" stroke="#3e9bff" stroke-width="2" vector-effect="non-scaling-stroke"
+      points="${xy.map(p => p.join(",")).join(" ")}"/></svg>
+    <div class="muted" style="font-size:12px">Suspected cameras over the last ${points.length} scans (max ${max})</div>`;
+}
+
+function deviceRow(a, d) {
+  const lvl = d.level ? `<span class="lvl ${d.level}">${d.level}</span>` : '<span class="muted">—</span>';
+  const tags = (d.is_new ? '<span class="tag new">NEW</span>' : "") +
+               (d.blocked ? '<span class="tag blocked">BLOCKED</span>' : "") +
+               (!d.online ? '<span class="tag muted">offline</span>' : "");
+  const btn = !d.mac ? '<span class="muted" style="font-size:12px">no MAC</span>'
+    : d.blocked ? `<button onclick="cmd(${a.id},'${esc(d.mac)}','unblock')">Unblock</button>`
+                : `<button class="danger" onclick="cmd(${a.id},'${esc(d.mac)}','block')">Block</button>`;
+  return `<tr>
+    <td>${lvl}<div class="muted" style="font-size:12px">score ${d.score}</div></td>
+    <td><b>${esc(d.label || d.vendor || "Unknown vendor")}</b>${tags}
+        <div class="mono muted">${esc(d.ip)} · ${esc(d.mac || "?")}${d.hostname ? " · " + esc(d.hostname) : ""}</div>
+        <ul class="reasons">${d.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul></td>
+    <td class="mono">${esc(d.open_ports.join(", "))}</td>
+    <td>${btn}</td></tr>`;
+}
+
+async function refresh() {
+  let agents;
+  try { agents = await api("/api/overview"); } catch (e) { return; }
+  const histories = await Promise.all(agents.map(a => api(`/api/agents/${a.id}/history?limit=100`)));
+  $("#updated").textContent = "updated " + new Date().toLocaleTimeString();
+  if (!agents.length) {
+    $("#app").innerHTML = `<div class="card"><h2 style="margin-top:0">No agents yet</h2>
+      <p>Click <b>+ Add agent</b>, then run the agent on a Raspberry Pi or laptop on the network you want to check.</p></div>`;
+    return;
+  }
+  $("#app").innerHTML = agents.map((a, i) => {
+    const s = a.latest_scan;
+    const cams = a.devices.filter(d => d.level);
+    const showAll = localStorage.getItem("showall_" + a.id) === "1";
+    const rows = (showAll ? a.devices : cams);
+    return `<section class="card">
+      <div class="agent-head"><h2>${esc(a.name)}</h2>
+        <span class="muted">agent last seen ${ago(a.last_seen)}${s ? " · last scan " + ago(s.ts) + " · " + esc(s.subnet) : ""}</span></div>
+      ${s ? `<div class="stats">
+        <div class="stat"><div class="n">${s.suspected_cameras}</div><div class="l">Suspected cameras</div></div>
+        <div class="stat"><div class="n" style="color:var(--high)">${s.high}</div><div class="l">High confidence</div></div>
+        <div class="stat"><div class="n" style="color:var(--med)">${s.medium}</div><div class="l">Medium</div></div>
+        <div class="stat"><div class="n" style="color:var(--low)">${s.low}</div><div class="l">Low</div></div>
+        <div class="stat"><div class="n">${s.devices_found}</div><div class="l">Devices on network</div></div>
+      </div>${spark(histories[i])}` : '<p class="muted">Waiting for the first scan from this agent…</p>'}
+      ${s ? `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px">
+        <h3 style="margin:0;font-size:14px">${showAll ? "All devices" : "Suspected cameras"}</h3>
+        <label class="muted"><input type="checkbox" ${showAll ? "checked" : ""}
+          onchange="localStorage.setItem('showall_${a.id}', this.checked?'1':'0'); refresh()"> show all devices</label></div>
+      ${rows.length ? `<table><thead><tr><th>Level</th><th>Device</th><th>Open ports</th><th></th></tr></thead>
+        <tbody>${rows.map(d => deviceRow(a, d)).join("")}</tbody></table>`
+        : '<p class="muted">No cameras detected on this network.</p>'}` : ""}
+      ${a.commands.length ? `<details style="margin-top:12px"><summary class="muted">Recent block commands</summary>
+        <table>${a.commands.map(c => `<tr><td class="mono">${esc(c.action)} ${esc(c.mac)}</td>
+          <td>${esc(c.status)}</td><td class="muted" style="white-space:pre-wrap">${esc(c.message || "")}</td>
+          <td class="muted">${ago(c.updated_at)}</td></tr>`).join("")}</table></details>` : ""}
+      <p class="muted" style="font-size:12px;margin-bottom:0">Not detected: cameras on other networks, wired NVR systems on their own network,
+        and cameras that only record to an SD card. Blocking stops cloud upload and remote viewing, not local recording.</p>
+    </section>`;
+  }).join("");
+}
+
+async function cmd(agentId, mac, action) {
+  const msg = action === "block"
+    ? `Block ${mac}? It will lose internet access (or all access, depending on the agent's block mode). Only do this on your own network.`
+    : `Unblock ${mac}?`;
+  if (!confirm(msg)) return;
+  try { await api(`/api/agents/${agentId}/devices/${encodeURIComponent(mac)}/${action}`, { method: "POST" }); refresh(); }
+  catch (e) { alert(e.message); }
+}
+
+async function newAgent() {
+  const name = prompt("Name for this agent (e.g. Home, Office):");
+  if (!name) return;
+  const a = await api("/api/agents", { method: "POST", body: JSON.stringify({ name }) });
+  prompt("Agent created. Copy this token now (it won't be shown again), then run on your Pi/laptop:\n\n" +
+         "python -m camradar_agent run --server " + location.origin + " --token <TOKEN>", a.token);
+  refresh();
+}
+
+show();
+setInterval(() => token && refresh(), 30000);
+</script>
+</body>
+</html>

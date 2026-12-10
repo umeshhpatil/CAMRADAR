@@ -1,0 +1,130 @@
+import threading
+import time
+
+import pytest
+import uvicorn
+from fastapi.testclient import TestClient
+
+from camradar_server.app import create_app
+
+ADMIN = {"Authorization": "Bearer admin-secret"}
+
+SCAN = {
+    "subnet": "192.168.1.0/24",
+    "summary": {"devices_found": 3, "suspected_cameras": 2, "high": 1, "medium": 1, "low": 0},
+    "devices": [
+        {"ip": "192.168.1.42", "mac": "44:19:B6:00:00:01", "vendor": "Hikvision", "score": 100,
+         "level": "HIGH", "reasons": ["camera brand"], "open_ports": [80, 554]},
+        {"ip": "192.168.1.80", "mac": "00:11:22:33:44:55", "vendor": None, "score": 55,
+         "level": "MEDIUM", "reasons": ["RTSP"], "open_ports": [554]},
+        {"ip": "192.168.1.10", "mac": "00:11:22:33:44:66", "vendor": "Apple", "score": 0,
+         "level": None, "reasons": [], "open_ports": []},
+    ],
+}
+
+
+@pytest.fixture
+def client(tmp_path):
+    app = create_app(str(tmp_path / "t.db"), "admin-secret", alert_webhook="")
+    return TestClient(app)
+
+
+def make_agent(client):
+    r = client.post("/api/agents", json={"name": "Home"}, headers=ADMIN)
+    assert r.status_code == 200
+    return r.json()["id"], {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def test_auth_required(client):
+    assert client.get("/api/overview").status_code == 401
+    assert client.get("/api/overview", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.post("/api/agent/scans", json=SCAN).status_code == 401
+    assert client.post("/api/agent/scans", json=SCAN,
+                       headers={"Authorization": "Bearer wrong"}).status_code == 401
+
+
+def test_dashboard_served(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "camradar" in r.text
+
+
+def test_scan_report_and_overview(client):
+    aid, agent = make_agent(client)
+    r = client.post("/api/agent/scans", json=SCAN, headers=agent)
+    assert r.json()["new_cameras"] == 2
+
+    ov = client.get("/api/overview", headers=ADMIN).json()
+    assert ov[0]["latest_scan"]["suspected_cameras"] == 2
+    cams = [d for d in ov[0]["devices"] if d["level"]]
+    assert len(cams) == 2 and all(d["is_new"] for d in cams)
+
+    # second identical scan: nothing new
+    assert client.post("/api/agent/scans", json=SCAN, headers=agent).json()["new_cameras"] == 0
+    ov = client.get("/api/overview", headers=ADMIN).json()
+    assert not any(d["is_new"] for d in ov[0]["devices"])
+
+    hist = client.get(f"/api/agents/{aid}/history", headers=ADMIN).json()
+    assert [h["suspected_cameras"] for h in hist] == [2, 2]
+
+
+def test_block_flow(client):
+    aid, agent = make_agent(client)
+    client.post("/api/agent/scans", json=SCAN, headers=agent)
+
+    # can't block a device the agent never reported
+    assert client.post(f"/api/agents/{aid}/devices/AA:AA:AA:AA:AA:AA/block",
+                       headers=ADMIN).status_code == 404
+
+    r = client.post(f"/api/agents/{aid}/devices/44:19:b6:00:00:01/block", headers=ADMIN)
+    cid = r.json()["command_id"]
+
+    cmds = client.get("/api/agent/commands", headers=agent).json()
+    assert cmds == [{"id": cid, "action": "block", "mac": "44:19:B6:00:00:01"}]
+    assert client.get("/api/agent/commands", headers=agent).json() == []  # delivered once
+
+    client.post(f"/api/agent/commands/{cid}", json={"ok": True, "message": "blocked"}, headers=agent)
+    dev = next(d for d in client.get("/api/overview", headers=ADMIN).json()[0]["devices"]
+               if d["mac"] == "44:19:B6:00:00:01")
+    assert dev["blocked"] == 1
+
+
+def test_agent_cannot_ack_other_agents_command(client):
+    aid1, agent1 = make_agent(client)
+    _, agent2 = make_agent(client)
+    client.post("/api/agent/scans", json=SCAN, headers=agent1)
+    cid = client.post(f"/api/agents/{aid1}/devices/44:19:B6:00:00:01/block",
+                      headers=ADMIN).json()["command_id"]
+    r = client.post(f"/api/agent/commands/{cid}", json={"ok": True}, headers=agent2)
+    assert r.status_code == 404
+
+
+def test_agent_end_to_end_against_live_server(tmp_path, monkeypatch):
+    """Run the real agent `run --once` loop against a real server, with the
+    network scan replaced by fixed results (the cloud has no LAN to scan)."""
+    import camradar_agent.__main__ as agent_main
+
+    app = create_app(str(tmp_path / "e2e.db"), "admin-secret", alert_webhook="")
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=8765, log_level="warning"))
+    t = threading.Thread(target=server.run, daemon=True)
+    t.start()
+    while not server.started:
+        time.sleep(0.05)
+    try:
+        c = TestClient(app)
+        aid, agent_hdr = make_agent(c)
+        token = agent_hdr["Authorization"][7:]
+
+        monkeypatch.setattr(agent_main, "do_scan", lambda subnet: SCAN)
+        monkeypatch.setattr(agent_main, "protected_macs", lambda: set())
+        argv = ["run", "--server", "http://127.0.0.1:8765", "--token", token, "--once"]
+        agent_main.main(argv)
+        assert c.get("/api/overview", headers=ADMIN).json()[0]["latest_scan"]["suspected_cameras"] == 2
+
+        c.post(f"/api/agents/{aid}/devices/44:19:B6:00:00:01/block", headers=ADMIN)
+        agent_main.main(argv)  # picks up the command, dry-run blocks it, acks
+        ov = c.get("/api/overview", headers=ADMIN).json()[0]
+        assert ov["commands"][0]["status"] == "done"
+        assert ov["commands"][0]["message"].startswith("[dry-run]")
+    finally:
+        server.should_exit = True
+        t.join(timeout=5)

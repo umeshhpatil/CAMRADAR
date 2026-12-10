@@ -1,0 +1,21 @@
+# systemd unit for the agent on a Raspberry Pi / Linux box.
+# 1. Copy the repo to /opt/camradar
+# 2. Put SERVER and TOKEN in /etc/camradar-agent.env:
+#      CAMRADAR_SERVER=https://your-server.example.com
+#      CAMRADAR_TOKEN=paste-agent-token-here
+# 3. sudo cp deploy/camradar-agent.service /etc/systemd/system/
+#    sudo systemctl enable --now camradar-agent
+[Unit]
+Description=CAMRADAR camera detection agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/camradar-agent.env
+WorkingDirectory=/opt/camradar/agent
+ExecStart=/usr/bin/python3 -m camradar_agent run --server ${CAMRADAR_SERVER} --token ${CAMRADAR_TOKEN}
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
