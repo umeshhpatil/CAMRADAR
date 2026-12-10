@@ -119,7 +119,9 @@ function deviceRow(a, d) {
                 : `<button class="danger" onclick="cmd(${a.id},'${esc(d.mac)}','block')">Block</button>`;
   return `<tr>
     <td>${lvl}<div class="muted" style="font-size:12px">score ${d.score}</div></td>
-    <td><b>${esc(d.label || d.vendor || "Unknown vendor")}</b>${tags}
+    <td><b>${esc(d.label || (d.model ? d.model + " · " : "") + (d.vendor || "Unknown vendor"))}</b>${tags}
+        ${d.role ? `<span class="tag" style="background:#26303f">${esc(d.role)}</span>` : ""}
+        ${d.device_type === "recorder" ? `<span class="tag" style="background:#3b2f14;color:#f5a524">NVR/DVR${d.channels ? " · " + d.channels + " ch" : ""}</span>` : ""}
         <div class="mono muted">${esc(d.ip)} · ${esc(d.mac || "?")}${d.hostname ? " · " + esc(d.hostname) : ""}</div>
         <ul class="reasons">${d.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul></td>
     <td class="mono">${esc(d.open_ports.join(", "))}</td>
@@ -150,7 +152,7 @@ async function refresh() {
         <div class="stat"><div class="n" style="color:var(--med)">${s.medium}</div><div class="l">Medium</div></div>
         <div class="stat"><div class="n" style="color:var(--low)">${s.low}</div><div class="l">Low</div></div>
         <div class="stat"><div class="n">${s.devices_found}</div><div class="l">Devices on network</div></div>
-      </div>${spark(histories[i])}` : '<p class="muted">Waiting for the first scan from this agent…</p>'}
+      </div>${s.recorders ? `<p style="color:var(--med);margin:-4px 0 12px">Includes ${s.recorders} NVR/DVR recorder(s)${s.recorder_channels ? ` with up to ${s.recorder_channels} camera channels` : ""}. Cameras wired to a recorder don't appear on the network, so the real camera count may be higher.</p>` : ""}${spark(histories[i])}` : '<p class="muted">Waiting for the first scan from this agent…</p>'}
       ${s ? `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px">
         <h3 style="margin:0;font-size:14px">${showAll ? "All devices" : "Suspected cameras"}</h3>
         <label class="muted"><input type="checkbox" ${showAll ? "checked" : ""}

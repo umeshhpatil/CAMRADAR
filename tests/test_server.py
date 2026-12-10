@@ -88,6 +88,19 @@ def test_block_flow(client):
     assert dev["blocked"] == 1
 
 
+def test_model_and_role_reach_dashboard(client):
+    _, agent = make_agent(client)
+    scan = {**SCAN, "summary": {**SCAN["summary"], "recorders": 1, "recorder_channels": 8}}
+    scan["devices"] = [dict(SCAN["devices"][0], model="DS-7608NI-K2", device_type="recorder", channels=8),
+                       dict(SCAN["devices"][2], role="this computer")]
+    client.post("/api/agent/scans", json=scan, headers=agent)
+    ov = client.get("/api/overview", headers=ADMIN).json()[0]
+    assert ov["latest_scan"]["recorder_channels"] == 8
+    nvr = next(d for d in ov["devices"] if d["model"])
+    assert nvr["device_type"] == "recorder" and nvr["channels"] == 8
+    assert any(d["role"] == "this computer" for d in ov["devices"])
+
+
 def test_agent_cannot_ack_other_agents_command(client):
     aid1, agent1 = make_agent(client)
     _, agent2 = make_agent(client)

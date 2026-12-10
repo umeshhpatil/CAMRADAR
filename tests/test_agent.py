@@ -55,7 +55,8 @@ def test_summary_counts():
         Host(ip="1.1.1.3", mac="00:11:22:33:44:66"),
     ]
     s = summarize([assess(h) for h in hosts])
-    assert s == {"devices_found": 3, "suspected_cameras": 2, "high": 1, "medium": 1, "low": 0}
+    assert s == {"devices_found": 3, "suspected_cameras": 2, "high": 1, "medium": 1, "low": 0,
+                 "recorders": 0, "recorder_channels": 0}
 
 
 def test_nft_script_internet_mode():

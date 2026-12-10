@@ -41,13 +41,24 @@ def print_report(result: dict, show_all: bool = False) -> None:
     s = result["summary"]
     print(f"\nScan of {result['subnet']}: {s['devices_found']} devices found")
     print(f"Suspected cameras: {s['suspected_cameras']}  "
-          f"(high {s['high']}, medium {s['medium']}, low {s['low']})\n")
+          f"(high {s['high']}, medium {s['medium']}, low {s['low']})")
+    if s.get("recorders"):
+        ch = s.get("recorder_channels")
+        print(f"Includes {s['recorders']} NVR/DVR recorder(s)"
+              + (f" with up to {ch} camera channels behind them" if ch else "")
+              + " (cameras wired to a recorder are not visible on the network)")
+    print()
     rows = sorted(result["devices"], key=lambda d: -d["score"])
     for d in rows:
         if not d["level"] and not show_all:
             continue
         tag = f"[{d['level'] or '-'}]".ljust(9)
-        print(f"  {tag}{d['ip']:<16}{(d['mac'] or '?'):<19}{(d['vendor'] or 'unknown vendor')[:30]}")
+        name = d["vendor"] or "unknown vendor"
+        if d.get("model"):
+            name = f"{d['model']} ({name})"
+        if d.get("role"):
+            name = f"[{d['role']}] {name}"
+        print(f"  {tag}{d['ip']:<16}{(d['mac'] or '?'):<19}{name[:60]}")
         for r in d["reasons"]:
             print(f"           - {r}")
     if s["suspected_cameras"] == 0:

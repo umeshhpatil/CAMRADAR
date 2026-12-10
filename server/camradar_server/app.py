@@ -42,6 +42,11 @@ class Device(BaseModel):
     level: str | None = None
     reasons: list[str] = Field(default_factory=list)
     open_ports: list[int] = Field(default_factory=list)
+    model: str | None = None
+    firmware: str | None = None
+    device_type: str | None = None
+    channels: int | None = None
+    role: str | None = None
 
 
 class Summary(BaseModel):
@@ -50,6 +55,8 @@ class Summary(BaseModel):
     high: int = 0
     medium: int = 0
     low: int = 0
+    recorders: int = 0
+    recorder_channels: int = 0
 
 
 class ScanReport(BaseModel):
@@ -208,9 +215,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None,
         now = time.time()
         s = body.summary
         scan_id = db.execute(
-            "INSERT INTO scans (agent_id, ts, subnet, devices_found, suspected_cameras, high, medium, low) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (agent["id"], now, body.subnet, s.devices_found, s.suspected_cameras, s.high, s.medium, s.low))
+            "INSERT INTO scans (agent_id, ts, subnet, devices_found, suspected_cameras, high, medium, low, "
+            "recorders, recorder_channels) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (agent["id"], now, body.subnet, s.devices_found, s.suspected_cameras, s.high, s.medium, s.low,
+             s.recorders, s.recorder_channels))
         new_cams: list[Device] = []
         for d in body.devices:
             key = d.mac.upper() if d.mac else f"ip:{d.ip}"
@@ -218,17 +226,21 @@ def create_app(db_path: str | None = None, admin_token: str | None = None,
             if existing is None:
                 db.execute(
                     "INSERT INTO devices (agent_id, key, mac, ip, vendor, hostname, score, level, reasons, "
-                    "open_ports, first_seen, last_seen, last_scan_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "open_ports, first_seen, last_seen, last_scan_id, model, firmware, device_type, channels, role) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (agent["id"], key, d.mac.upper() if d.mac else None, d.ip, d.vendor, d.hostname,
-                     d.score, d.level, json.dumps(d.reasons), json.dumps(d.open_ports), now, now, scan_id))
+                     d.score, d.level, json.dumps(d.reasons), json.dumps(d.open_ports), now, now, scan_id,
+                     d.model, d.firmware, d.device_type, d.channels, d.role))
                 if d.level:
                     new_cams.append(d)
             else:
                 db.execute(
                     "UPDATE devices SET ip=?, vendor=?, hostname=?, score=?, level=?, reasons=?, open_ports=?, "
-                    "last_seen=?, last_scan_id=? WHERE agent_id=? AND key=?",
+                    "last_seen=?, last_scan_id=?, model=?, firmware=?, device_type=?, channels=?, role=? "
+                    "WHERE agent_id=? AND key=?",
                     (d.ip, d.vendor, d.hostname, d.score, d.level, json.dumps(d.reasons),
-                     json.dumps(d.open_ports), now, scan_id, agent["id"], key))
+                     json.dumps(d.open_ports), now, scan_id, d.model, d.firmware, d.device_type,
+                     d.channels, d.role, agent["id"], key))
         send_alert(agent["name"], new_cams)
         return {"scan_id": scan_id, "new_cameras": len(new_cams)}
 

@@ -20,6 +20,11 @@ class Assessment:
     level: str | None  # HIGH / MEDIUM / LOW, or None if not a camera
     reasons: list[str]
     open_ports: list[int]
+    model: str | None = None
+    firmware: str | None = None
+    device_type: str = "unknown"
+    channels: int | None = None
+    role: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -37,6 +42,17 @@ def assess(host: Host) -> Assessment:
     elif kind == "mixed":
         score += 10
         reasons.append(f"IoT vendor: {vendor}")
+
+    if host.model:
+        if host.device_type in ("camera", "recorder", "doorbell"):
+            score += 50
+            what = {"camera": "camera", "recorder": "NVR/DVR recorder",
+                    "doorbell": "video doorbell/intercom"}[host.device_type]
+            extra = f", ~{host.channels} channels" if host.channels else ""
+            reasons.append(f"model {host.model} ({what}{extra})")
+        else:
+            score += 25
+            reasons.append(f"Hikvision-family device, model {host.model}")
 
     if host.onvif:
         score += 45
@@ -62,7 +78,8 @@ def assess(host: Host) -> Assessment:
     score = min(score, 100)
     level = HIGH if score >= 70 else MEDIUM if score >= 40 else LOW if score >= 20 else None
     return Assessment(host.ip, host.mac, vendor, host.hostname, score, level,
-                      reasons, sorted(host.open_ports))
+                      reasons, sorted(host.open_ports), host.model, host.firmware,
+                      host.device_type, host.channels, host.role)
 
 
 def summarize(assessments: list[Assessment]) -> dict:
@@ -73,4 +90,7 @@ def summarize(assessments: list[Assessment]) -> dict:
         "high": sum(a.level == HIGH for a in cams),
         "medium": sum(a.level == MEDIUM for a in cams),
         "low": sum(a.level == LOW for a in cams),
+        "recorders": sum(a.device_type == "recorder" for a in cams),
+        # Cameras wired into an NVR/DVR don't appear on the network themselves.
+        "recorder_channels": sum(a.channels or 0 for a in cams if a.device_type == "recorder"),
     }

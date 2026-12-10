@@ -27,6 +27,7 @@ For every device on the subnet the agent collects evidence and adds up a score:
 
 | Evidence | Points |
 |---|---|
+| Reports a camera / NVR / doorbell model number over SADP (see below) | +50 |
 | Answers ONVIF WS‑Discovery as a video transmitter | +45 |
 | MAC vendor is a camera maker (Hikvision, Dahua, Axis, Reolink, Wyze…) | +40 |
 | RTSP server responds to `OPTIONS` | +40 |
@@ -37,6 +38,29 @@ For every device on the subnet the agent collects evidence and adds up a score:
 
 **HIGH** ≥ 70, **MEDIUM** ≥ 40, **LOW** ≥ 20. The camera count is the number of
 devices with any level.
+
+The report also labels your **router** and **this computer** (the machine running
+the scan), so they aren't mistaken for unknown devices.
+
+### Model lookup (no login needed)
+
+Hikvision devices, and the HiLook, EZVIZ and Prama lines built on them, answer
+**SADP**, the discovery protocol Hikvision's own SADP Tool uses (UDP 37020). The
+reply includes the model number and firmware version, without a password. From the
+model number:
+
+| Model starts with | Device | Channels |
+|---|---|---|
+| `DS-2CD`, `DS-2DE`, `IPC-` … | camera | – |
+| `DS-76xx`, `DS-77xx`, `iDS-72xx`, `DS-96xx` | NVR/DVR recorder | the two digits after the series, e.g. DS-76**08** = 8 |
+| `NVR-1xx`, `NVR-2xx` (HiLook) | NVR recorder | e.g. NVR-1**04** = 4 |
+| `DS-KV`, `DS-KB` | video doorbell / intercom | – |
+
+When a recorder is found, the report says how many camera channels it has.
+Cameras wired into a recorder don't appear on the network themselves, so the real
+camera count may be higher than the number of devices. If the Hikvision SADP Tool
+is open on the same computer it holds port 37020, and model lookup may find fewer
+devices; close it before scanning.
 
 ### What it can't see
 

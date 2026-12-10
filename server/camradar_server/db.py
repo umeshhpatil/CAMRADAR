@@ -53,6 +53,13 @@ CREATE TABLE IF NOT EXISTS commands (
 CREATE INDEX IF NOT EXISTS scans_agent_ts ON scans(agent_id, ts);
 """
 
+# Columns added after the first release; added to existing databases on startup.
+MIGRATIONS = {
+    "scans": {"recorders": "INTEGER DEFAULT 0", "recorder_channels": "INTEGER DEFAULT 0"},
+    "devices": {"model": "TEXT", "firmware": "TEXT", "device_type": "TEXT",
+                "channels": "INTEGER", "role": "TEXT"},
+}
+
 
 class Database:
     def __init__(self, path: str):
@@ -60,6 +67,12 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        for table, cols in MIGRATIONS.items():
+            have = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            for col, typ in cols.items():
+                if col not in have:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        self.conn.commit()
         self.lock = threading.Lock()
 
     def query(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:

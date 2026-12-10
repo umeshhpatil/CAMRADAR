@@ -45,6 +45,11 @@ class Host:
     rtsp: bool = False
     onvif: bool = False
     http_hits: list[str] = field(default_factory=list)
+    model: str | None = None
+    firmware: str | None = None
+    device_type: str = "unknown"
+    channels: int | None = None
+    role: str | None = None  # "router" / "this computer"
 
 
 # ---------------------------------------------------------------- subnet
@@ -61,6 +66,43 @@ def local_ip() -> str:
 
 def guess_subnet() -> ipaddress.IPv4Network:
     return ipaddress.ip_network(f"{local_ip()}/24", strict=False)
+
+
+def default_gateway() -> str | None:
+    """IP of the default gateway (your router), if it can be found."""
+    try:
+        with open("/proc/net/route") as f:
+            for line in list(f)[1:]:
+                parts = line.split()
+                if len(parts) > 2 and parts[1] == "00000000":
+                    g = parts[2]
+                    return ".".join(str(int(g[i:i + 2], 16)) for i in (6, 4, 2, 0))
+    except (OSError, ValueError):
+        pass
+    for cmd in (["route", "-n", "get", "default"], ["ip", "route", "show", "default"]):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        m = re.search(r"(?:gateway:|via)\s+(\d+\.\d+\.\d+\.\d+)", out)
+        if m:
+            return m.group(1)
+    return None
+
+
+def own_mac(ip: str) -> str | None:
+    """MAC of this computer's interface that has `ip` (Linux only)."""
+    try:
+        out = subprocess.run(["ip", "-o", "addr", "show"], capture_output=True,
+                             text=True, timeout=5).stdout
+        for line in out.splitlines():
+            if f" {ip}/" in line:
+                iface = line.split()[1]
+                with open(f"/sys/class/net/{iface}/address") as f:
+                    return f.read().strip().upper()
+    except (OSError, subprocess.TimeoutExpired, IndexError):
+        pass
+    return None
 
 
 # ---------------------------------------------------------------- discovery
@@ -227,14 +269,29 @@ def fingerprint(host: Host) -> Host:
 
 
 def scan_network(subnet: ipaddress.IPv4Network | None = None, workers: int = 32) -> list[Host]:
+    from .models import sadp_discover
+
     subnet = subnet or guess_subnet()
     hosts = discover_hosts(subnet)
     onvif_ips = onvif_discover()
-    for ip in onvif_ips:
+    sadp = sadp_discover()
+    for ip in onvif_ips | set(sadp):
         if ip not in hosts and ipaddress.ip_address(ip) in subnet:
             hosts[ip] = Host(ip=ip, mac=read_arp_table().get(ip))
     with ThreadPoolExecutor(max_workers=workers) as ex:
         results = list(ex.map(fingerprint, hosts.values()))
+
+    me, gw = local_ip(), default_gateway()
     for h in results:
         h.onvif = h.ip in onvif_ips
+        info = sadp.get(h.ip)
+        if info:
+            h.model, h.firmware = info.model, info.firmware
+            h.device_type, h.channels = info.device_type, info.channels
+            h.mac = h.mac or info.mac
+        if h.ip == me:
+            h.role = "this computer"
+            h.mac = h.mac or own_mac(me)
+        elif h.ip == gw:
+            h.role = "router"
     return sorted(results, key=lambda h: ipaddress.ip_address(h.ip))
